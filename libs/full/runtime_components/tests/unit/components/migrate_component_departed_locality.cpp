@@ -426,6 +426,40 @@ void test_pending_call(hpx::id_type const& caller, bool const disconnect)
         HPX_TEST_EQ(hpx::force_disconnect(frozen_locality), 0);
     }
 }
+
+// Here, where the id is managed, the address was resolved before the object
+// moved away from a locality that is about to leave. That one is frozen, so the
+// call only arrives if it isn't sent there.
+void test_resolved_before()
+{
+    auto [leaving, leaving_locality] = launch_worker();
+    if (!leaving_locality)
+    {
+        return;
+    }
+
+    hpx::id_type const id = hpx::new_<test_server>(hpx::find_here()).get();
+
+    hpx::components::migrate<test_server>(id, leaving_locality).get();
+    hpx::naming::address old_address =
+        hpx::agas::resolve(hpx::launch::sync, id);
+
+    hpx::get_runtime_distributed().get_parcel_handler().stop_object_parcels(
+        hpx::naming::get_locality_id_from_id(leaving_locality));
+    HPX_TEST_EQ(call_object(id), leaving_locality);
+
+    hpx::components::migrate<test_server>(id, hpx::find_here()).get();
+    num_notifications = 0;
+
+    hpx::post(freeze_action(), leaving_locality);
+    hpx::this_thread::sleep_for(std::chrono::seconds(1));
+    hpx::parcelset::put_parcel(
+        id, std::move(old_address), notify_action(), hpx::launch::async);
+    HPX_TEST(wait_until([] { return num_notifications == 1; }));
+
+    HPX_TEST_EQ(hpx::force_disconnect(leaving_locality), 0);
+    leaving.terminate(hpx::launch::sync);
+}
 #endif
 
 // Addresses on a locality that has joined again are stored as before.
@@ -701,6 +735,7 @@ int test_main(int, char**)
 #if !defined(HPX_WINDOWS)
         test_pending_call(caller_locality, true);
         test_pending_call(caller_locality, false);
+        test_resolved_before();
 #endif
     }
     return hpx::finalize();

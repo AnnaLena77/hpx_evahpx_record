@@ -1770,12 +1770,20 @@ namespace hpx::parcelset {
 
             // Don't use a cached address on a locality that is about to leave
             // or was lost, the parcel is routed then. The locality managing the
-            // id knows the current address.
+            // id knows the current address, it only sends the parcel there if
+            // the object hasn't moved away.
             if (count_object_parcel(p.destination_locality_id()))
             {
                 p.set_counted_by(here);
             }
-            else if (naming::get_locality_id_from_gid(id) != here)
+            else if (naming::address current;
+                naming::get_locality_id_from_gid(id) == here &&
+                agas::resolve_local(id, current) &&
+                current.locality_ == addr.locality_)
+            {
+                addr = current;
+            }
+            else
             {
                 set_call_target(p, naming::invalid_locality_id);
                 addr = naming::address();
